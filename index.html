@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Iloncha (Snake) o'yini</title>
+  <style>
+    :root{
+      --bg: #0f1724;
+      --panel: #07122a;
+      --accent: #10b981;
+      --text: #e6eef8;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+      background:linear-gradient(180deg,#071029 0%, #092037 100%);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+      color:var(--text);
+      padding:20px;
+    }
+
+    .container{
+      width:100%;max-width:880px;display:grid;grid-template-columns:1fr 320px;gap:20px;
+    }
+
+    /* Canvas quti */
+    .game-box{
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), transparent);
+      border-radius:12px;padding:18px;display:flex;align-items:center;justify-content:center;
+      box-shadow:0 10px 30px rgba(2,6,23,0.6);
+    }
+    canvas{background:#071229;border-radius:8px;display:block}
+
+    /* Panel */
+    .panel{
+      background:var(--panel);padding:16px;border-radius:12px;display:flex;flex-direction:column;
+      gap:12px;min-height:200px;box-shadow:0 8px 24px rgba(2,6,23,0.6);
+    }
+    .row{display:flex;justify-content:space-between;align-items:center}
+    h2{margin:0;font-size:18px}
+    p.small{margin:0;color:rgba(230,238,248,0.8);font-size:13px}
+
+    .score{font-weight:700;font-size:20px;color:var(--accent)}
+    .controls{display:grid;grid-template-columns:repeat(3,56px);gap:8px;justify-content:center;margin-top:6px}
+    .ctrl{height:56px;border-radius:8px;border:0;background:transparent;color:var(--text);font-weight:700;
+          display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid rgba(255,255,255,0.04)}
+    .buttons{display:flex;gap:8px}
+    .btn{padding:8px 10px;border-radius:8px;border:0;background:var(--accent);color:#012;cursor:pointer;font-weight:700}
+
+    /* small screens */
+    @media (max-width:880px){
+      .container{grid-template-columns:1fr;max-width:520px}
+      .controls{grid-template-columns:repeat(3,1fr)}
+    }
+
+    /* game over overlay (on canvas) - we'll draw via canvas, but keep class for reference */
+    .hint{font-size:13px;color:rgba(230,238,248,0.8)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="game-box">
+      <!-- Canvas: grid o'lchami va scale JS bilan mos bo'lishi kerak -->
+      <canvas id="game" width="480" height="480" aria-label="Iloncha o'yini"></canvas>
+    </div>
+
+    <div class="panel" role="region" aria-label="O'yin paneli">
+      <div class="row">
+        <h2>Iloncha (Snake)</h2>
+        <div class="score" id="score">Score: 0</div>
+      </div>
+
+      <p class="small">Tugmalar: <strong>Arrow keys</strong> yoki <strong>WASD</strong>. Mobil uchun pastdagi tugmalardan foydalaning.</p>
+
+      <div class="row" style="gap:8px">
+        <div class="buttons">
+          <button class="btn" id="startBtn">Boshlash</button>
+          <button class="btn" id="restartBtn">Qayta</button>
+        </div>
+        <div>
+          <label class="small" style="display:block;margin-bottom:6px">Tezlik:</label>
+          <input id="speedRange" type="range" min="4" max="14" value="8" />
+        </div>
+      </div>
+
+      <div>
+        <p class="small" style="margin:6px 0 8px 0">Mobil boshqaruv:</p>
+        <div class="controls" aria-hidden="false">
+          <button class="ctrl" data-dir="up">↑</button>
+          <button class="ctrl" data-dir="none">•</button>
+          <button class="ctrl" data-dir="left">←</button>
+          <button class="ctrl" data-dir="down">↓</button>
+          <button class="ctrl" data-dir="reset">⟳</button>
+          <button class="ctrl" data-dir="right">→</button>
+        </div>
+      </div>
+
+      <div style="margin-top:10px">
+        <p class="hint">Ma'lumot: Ilon oziqni yeygan sari uzayadi. O'ziga tegilsa yoki devorga urilsa o'yin tugaydi.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- O'yin parametrlari ---
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    // Grid va o'lchamlar
+    const canvasSize = 480;            // canvas width va height (px)
+    const scale = 24;                  // har bir hujayra (square) o'lchami (px)
+    const cols = Math.floor(canvasSize / scale);
+    const rows = Math.floor(canvasSize / scale);
+
+    // DOM elementlar
+    const scoreEl = document.getElementById('score');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const speedRange = document.getElementById('speedRange');
+
+    // O'yin holati
+    let snake = [];            // [{x,y}, ...] boshida bosh (head) index 0
+    let dir = {x:1, y:0};      // boshlang'ich yo'nalish: o'ngga
+    let pendingDir = null;     // navbatdagi yo'nalish (instant reject 180deg)
+    let food = null;           // {x,y}
+    let score = 0;
+    let running = false;
+    let gameOver = false;
+
+    // Tezlik (ticks per sekund)
+    let speed = Number(speedRange.value); // default 8
+
+    // --- Yordamchi funksiyalar ---
+    function randPos(){
+      return {
+        x: Math.floor(Math.random() * cols),
+        y: Math.floor(Math.random() * rows)
+      };
+    }
+
+    function positionsEqual(a,b){
+      return a.x === b.x && a.y === b.y;
+    }
+
+    function placeFood(){
+      // tasodifiy, ilon joyini chayqamaydigan joyga
+      let p;
+      let safe = false;
+      while(!safe){
+        p = randPos();
+        safe = !snake.some(seg => positionsEqual(seg,p));
+      }
+      food = p;
+    }
+
+    function resetGame(){
+      // ilon boshini markazga qo'yamiz (3 segment)
+      const startX = Math.floor(cols / 2);
+      const startY = Math.floor(rows / 2);
+      snake = [
+        {x: startX, y: startY},
+        {x: startX - 1, y: startY},
+        {x: startX - 2, y: startY}
+      ];
+      dir = {x:1, y:0};
+      pendingDir = null;
+      score = 0;
+      gameOver = false;
+      placeFood();
+      updateScore();
+    }
+
+    function updateScore(){
+      scoreEl.textContent = 'Score: ' + score;
+    }
+
+    // --- O'yin loop: tick + render ---
+    let lastTime = 0;
+    let accumulator = 0;
+    function loop(timestamp){
+      if (!running) {
+        requestAnimationFrame(loop);
+        return;
+      }
+
+      if (!lastTime) lastTime = timestamp;
+      const delta = timestamp - lastTime;
+      lastTime = timestamp;
+      accumulator += delta;
+
+      const interval = 1000 / speed; // ms per tick
+
+      while (accumulator >= interval) {
+        tick();
+        accumulator -= interval;
+      }
+
+      render();
+
+      if (!gameOver) requestAnimationFrame(loop);
+      else running = false; // stop running
+    }
+
+    function tick(){
+      if (pendingDir) {
+        // tekisga qarshi yo'nalishni oldini olish (180deg)
+        if (!(pendingDir.x === -dir.x && pendingDir.y === -dir.y)) {
+          dir = pendingDir;
+        }
+        pendingDir = null;
+      }
+
+      // yangi bosh koordinatasi
+      const head = snake[0];
+      const newHead = {x: head.x + dir.x, y: head.y + dir.y};
+
+      // devorga urilish - o'yin tugaydi
+      if (newHead.x < 0 || newHead.x >= cols || newHead.y < 0 || newHead.y >= rows) {
+        endGame();
+        return;
+      }
+
+      // o'zingga tegish - o'yin tugaydi
+      if (snake.some(seg => positionsEqual(seg, newHead))) {
+        endGame();
+        return;
+      }
+
+      // yangi boshni qoshish
+      snake.unshift(newHead);
+
+      // oziqni yedimi?
+      if (positionsEqual(newHead, food)) {
+        score += 1;
+        updateScore();
+        placeFood();
+      } else {
+        // oxirgi segmentni olib tashlash (harakat)
+        snake.pop();
+      }
+    }
+
+    function endGame(){
+      gameOver = true;
+      running = false;
+      // qisqacha overlay yozamiz (canvas ustiga)
+      render(); // oxirgi holatni chizish
+      // chizma o'rniga alert ham bo'ladi, ammo canvasga yozamiz
+      setTimeout(()=> {
+        // kichik native alert va yana restart taklif
+        if (confirm('O\'yin tugadi. Yana o\'ynaysizmi?')) {
+          startGame();
+        }
+      }, 80);
+    }
+
+    // --- Chizish ---
+    function render(){
+      // fon o'chirish
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+
+      // background grid (mayda)
+      // ctx.fillStyle = "#071229"; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      // chiziqlarni chizish (ixtiyoriy)
+      // for (let i=0;i<cols;i++){
+      //   ctx.strokeStyle = "rgba(255,255,255,0.02)";
+      //   ctx.beginPath();
+      //   ctx.moveTo(i*scale,0); ctx.lineTo(i*scale,canvas.height); ctx.stroke();
+      // }
+      // for (let i=0;i<rows;i++){
+      //   ctx.beginPath();
+      //   ctx.moveTo(0,i*scale); ctx.lineTo(canvas.width,i*scale); ctx.stroke();
+      // }
+
+      // food
+      if (food){
+        ctx.fillStyle = '#ef4444'; // qizil
+        ctx.fillRect(food.x * scale + 2, food.y * scale + 2, scale - 4, scale - 4);
+      }
+
+      // ilon - bosh boshqacha rang
+      snake.forEach((seg, idx) => {
+        if (idx === 0) ctx.fillStyle = '#10b981'; // bosh - yashil
+        else ctx.fillStyle = '#059669';           // tana - quyuq yashil
+        ctx.fillRect(seg.x * scale + 1, seg.y * scale + 1, scale - 2, scale - 2);
+      });
+
+      // agar o'yin tugagan bo'lsa, katta yozuv
+      if (gameOver){
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, canvas.height/2 - 40, canvas.width, 80);
+        ctx.fillStyle = '#fff';
+        ctx.font = '28px system-ui, Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('Game Over', canvas.width/2, canvas.height/2 + 10);
+      }
+    }
+
+    // --- Inputlar ---
+    document.addEventListener('keydown', (e)=>{
+      const key = e.key;
+      if (key === 'ArrowUp' || key === 'w' || key === 'W') pendingDir = {x:0,y:-1};
+      if (key === 'ArrowDown' || key === 's' || key === 'S') pendingDir = {x:0,y:1};
+      if (key === 'ArrowLeft' || key === 'a' || key === 'A') pendingDir = {x:-1,y:0};
+      if (key === 'ArrowRight' || key === 'd' || key === 'D') pendingDir = {x:1,y:0};
+
+      // space - pauza / boshlash
+      if (key === ' '){
+        if (!running) startGame();
+        else { running = false; }
+      }
+    });
+
+    // mobil tugmalar
+    document.querySelectorAll('.ctrl').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const d = btn.dataset.dir;
+        if (d === 'up') pendingDir = {x:0,y:-1};
+        if (d === 'down') pendingDir = {x:0,y:1};
+        if (d === 'left') pendingDir = {x:-1,y:0};
+        if (d === 'right') pendingDir = {x:1,y:0};
+        if (d === 'reset') {
+          resetGame(); render();
+        }
+        if (d === 'none') {} // markaz tugma uchun hech nima
+      });
+    });
+
+    // Start / Restart tugmalar
+    startBtn.addEventListener('click', ()=> {
+      if (!running) startGame();
+    });
+    restartBtn.addEventListener('click', ()=> {
+      resetGame();
+      render();
+    });
+
+    // tezlik control
+    speedRange.addEventListener('input', (e)=>{
+      speed = Number(e.target.value);
+    });
+
+    // --- O'yinni boshlash ---
+    function startGame(){
+      if (running) return;
+      if (gameOver || snake.length === 0) resetGame();
+      running = true;
+      gameOver = false;
+      lastTime = 0;
+      accumulator = 0;
+      requestAnimationFrame(loop);
+    }
+
+    // --- Avvaldan tayyorlash ---
+    // Canvas moslamani yuqori sifatda ko'rsatish uchun devicePixelRatio hisobga olish mumkin.
+    // Biroq kod soddaligi uchun biz oddiy 480x480 qoldirdik.
+    resetGame();
+    render();
+
+    // --- (Qo'shimcha) Touch swipe qo'llab-quvvatlash (mobil) ---
+    // Oddiy swipe detektor: teginishning boshlanish va tugash koordinatalarini solishtiradi
+    let touchStartX = 0, touchStartY = 0;
+    canvas.addEventListener('touchstart', (e)=>{
+      const t = e.touches[0];
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+    }, {passive:true});
+    canvas.addEventListener('touchend', (e)=>{
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      const absX = Math.abs(dx), absY = Math.abs(dy);
+      const threshold = 20; // minimal masofa
+      if (Math.max(absX, absY) < threshold) return;
+      if (absX > absY){
+        // gorizontal
+        pendingDir = dx > 0 ? {x:1,y:0} : {x:-1,y:0};
+      } else {
+        // vertikal
+        pendingDir = dy > 0 ? {x:0,y:1} : {x:0,y:-1};
+      }
+      // o'yinni avtomatik boshlash agar to'xtagan bo'lsa
+      if (!running) startGame();
+    }, {passive:true});
+
+  </script>
+</body>
+</html>
